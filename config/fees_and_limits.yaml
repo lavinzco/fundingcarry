@@ -1,0 +1,139 @@
+# Funding Carry System Configuration (Phase 1: Read-Only Monitor + Paper Trading)
+# All funding rates are normalized internally to hourly decimal (e.g., 0.0001 = 1 bps/hr = 87.6% APR).
+
+portfolio:
+  total_capital_usd: 5000.0
+  target_leverage: 2.0                 # Initial conservative leverage (1.5x - 3.0x)
+  max_gross_notional_usd: 10000.0      # Total gross notional across all legs (2 * per-side notional)
+  max_pair_notional_usd: 2000.0        # Per-leg notional cap for any single (symbol, short, long) pair
+  max_exchange_notional_usd: 4500.0    # Per-venue total notional cap
+  min_pair_notional_usd: 300.0         # Skip dust allocations below this per-leg notional
+  clip_usd: 1000.0                     # Standard clip size used to estimate top-5 VWAP slippage
+  max_depth_participation: 0.25        # Never size above 25% of bottleneck top-5 depth
+
+scanner:
+  max_mid_price_deviation: 0.01        # Hard rule: abs(mid_A / mid_B - 1) < 1% to block same-name different-asset
+  min_bottleneck_top5_usd: 5000.0      # Minimum top-5 orderbook depth on the thinner leg
+  max_rt_cost_bps: 35.0                # Maximum round-trip entry+exit friction (spread + slippage + 2*fees)
+  max_payback_days: 3.5                # Maximum days for funding carry to pay back round-trip cost
+  rolling_window_samples: 12           # Rolling history samples for stability & positive-rate ratio
+  max_basis_deviation: 0.015           # Flag/filter if abs(mark / index - 1) > 1.5%
+  settlement_avoid_minutes: 3          # Avoid switching right before funding settlement (minutes)
+
+rebalancer:
+  entry_apr: 0.25                      # Open new pair if net APR >= 25%
+  entry_max_payback_days: 3.0          # ... and payback <= 3.0 days
+  exit_apr: 0.05                       # Close existing pair if net APR < 5% ...
+  exit_confirm_minutes: 15.0           # ... sustained for at least K minutes (hysteresis)
+  exit_on_negative_carry: true         # Immediate exit if gross carry flips negative
+  switch_payback_days: 2.0             # Switch only if incremental APR covers close+open cost within 2 days
+  min_switch_apr_gain: 0.08            # Minimum +8% APR improvement required to justify switching
+  max_concurrent_pairs: 4              # Keep $5k portfolio concentrated in top 3-4 opportunities
+
+risk:
+  max_data_age_seconds: 30.0           # Stale venue data threshold
+  max_net_delta_ratio: 0.03            # Alert/halt if |short_notional - long_notional| / leg_notional > 3%
+  min_margin_ratio: 0.20               # Warn if simulated venue margin ratio falls below 20%
+  max_daily_drawdown_pct: 0.03         # Kill switch if daily equity drawdown exceeds 3%
+  max_basis_jump_bps: 100.0            # Alert if mark-index basis widens > 100 bps
+
+runtime:
+  poll_interval_seconds: 5.0
+  db_path: "data/fundingcarry.db"
+  top_n_display: 15
+
+# Default conservative placeholder fees (bps) & venue rules.
+# Replace maker_fee_bps / taker_fee_bps with your actual VIP/rebate tiers once confirmed.
+exchanges:
+  bulk:
+    enabled: true
+    enabled_for_trading: true
+    unit_verified: true
+    settlement_interval_hours: 1.0
+    funding_unit_divisor: 1.0          # Already hourly decimal
+    maker_fee_bps: 1.0                 # Placeholder default
+    taker_fee_bps: 4.0                 # Placeholder default
+    max_leverage: 10.0
+    min_order_usd: 25.0
+    base_url: "https://mainnet-api1.bulk.trade/api/v1"
+    ws_url: "wss://mainnet-ws1.bulk.trade"
+    rate_limit_rps: 5.0
+    notes: "Core low-spread venue (~1.2 bps median), primary short leg on RWA/equities."
+
+  ondo:
+    enabled: true
+    enabled_for_trading: true
+    unit_verified: true
+    settlement_interval_hours: 1.0
+    funding_unit_divisor: 1.0
+    maker_fee_bps: 1.5                 # Placeholder default
+    taker_fee_bps: 5.0                 # Placeholder default
+    max_leverage: 10.0
+    min_order_usd: 25.0
+    base_url: "https://api.ondoperps.xyz"
+    ws_url: "wss://api.ondoperps.xyz/ws"
+    rate_limit_rps: 4.0
+    require_valid_mark_index: true     # Strict filter for null funding / invalid mark-index
+    notes: "High RWA/commodity carry (e.g., BRENT); filter null funding rates strictly."
+
+  qfex:
+    enabled: true
+    enabled_for_trading: true
+    unit_verified: true
+    settlement_interval_hours: 1.0
+    funding_unit_divisor: 1.0
+    maker_fee_bps: 1.0                 # Placeholder default
+    taker_fee_bps: 4.0                 # Placeholder default
+    max_leverage: 10.0
+    min_order_usd: 25.0
+    base_url: "https://api.qfex.com"
+    ws_url: "wss://mds.qfex.com"
+    rate_limit_rps: 5.0
+    max_spread_bps: 15.0               # Filter tail spread spikes on QFEX
+    notes: "Often ~0% or low funding on RWA/US equities; watch for tail spread widening."
+
+  arcus:
+    enabled: true
+    enabled_for_trading: true
+    unit_verified: true
+    settlement_interval_hours: 1.0
+    funding_unit_divisor: 1.0
+    maker_fee_bps: 1.5                 # Placeholder default
+    taker_fee_bps: 4.5                 # Placeholder default
+    max_leverage: 10.0
+    min_order_usd: 25.0
+    base_url: "https://api.arcus.xyz"
+    ws_url: "wss://api.arcus.xyz/v1/ws"
+    rate_limit_rps: 5.0
+    notes: "Broad crypto + US equity perp coverage; settles funding on position-modifying fills."
+
+  txflow:
+    enabled: true
+    enabled_for_trading: false         # HARD RULE (Sec 2.3): Observe-only until funding unit is verified!
+    unit_verified: false               # Historical recordings showed anomalous magnitude (suspected %)
+    settlement_interval_hours: 1.0
+    funding_unit_divisor: 1.0          # Do NOT auto-trade until verified against live docs/fills
+    maker_fee_bps: 1.5                 # Placeholder default
+    taker_fee_bps: 4.5                 # Placeholder default
+    max_leverage: 10.0
+    min_order_usd: 25.0
+    base_url: "https://api.txflow.com"
+    ws_url: "wss://api.txflow.com/ws"
+    rate_limit_rps: 4.0
+    notes: "BLOCKED from auto-trading/paper-opening until funding rate unit is verified."
+
+  entropy:
+    enabled: true
+    enabled_for_trading: true
+    unit_verified: true
+    settlement_interval_hours: 1.0
+    funding_unit_divisor: 1.0          # Hyperliquid HIP-3 hourly decimal
+    maker_fee_bps: 1.0                 # Placeholder default
+    taker_fee_bps: 4.0                 # Placeholder default
+    max_leverage: 10.0
+    min_order_usd: 25.0
+    base_url: "https://api.hyperliquid.xyz"
+    ws_url: "wss://api.hyperliquid.xyz/ws"
+    hip3_dex: "io"                     # Entropy HIP-3 dex identifier on Hyperliquid
+    rate_limit_rps: 5.0
+    notes: "Entropy HIP-3 builder-deployed perp venue on Hyperliquid L1."
