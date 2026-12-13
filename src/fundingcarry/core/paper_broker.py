@@ -39,9 +39,8 @@ class PaperBroker:
         if len(self.event_log) > 100:
             self.event_log = self.event_log[-100:]
 
-    def _taker_fee_bps(self, exchange: str) -> float:
-        ex = self.cfg.exchanges.get(exchange)
-        return ex.taker_fee_bps if ex else 5.0
+    def _taker_fee_bps(self, exchange: str, symbol: str) -> float:
+        return self.cfg.get_fee_bps(exchange, symbol, is_maker=False)
 
     def open_pair(
         self,
@@ -73,8 +72,8 @@ class PaperBroker:
         avg_mid = (short_mid + long_mid) / 2.0
         qty_base = notional / avg_mid
 
-        fee_bps_sum = self._taker_fee_bps(action.short_exchange) + self._taker_fee_bps(
-            action.long_exchange
+        fee_bps_sum = self._taker_fee_bps(action.short_exchange, action.symbol) + self._taker_fee_bps(
+            action.long_exchange, action.symbol
         )
         entry_fee_usd = notional * (fee_bps_sum / 10_000.0)
         entry_slip_usd = notional * ((short_slip_bps + long_slip_bps) / 10_000.0)
@@ -151,8 +150,8 @@ class PaperBroker:
         short_exit_px = short_mid * (1.0 + short_slip_bps / 10_000.0)
         long_exit_px = long_mid * (1.0 - long_slip_bps / 10_000.0)
 
-        fee_bps_sum = self._taker_fee_bps(pos.short_exchange) + self._taker_fee_bps(
-            pos.long_exchange
+        fee_bps_sum = self._taker_fee_bps(pos.short_exchange, pos.symbol) + self._taker_fee_bps(
+            pos.long_exchange, pos.symbol
         )
         exit_fee_usd = pos.notional_usd * (fee_bps_sum / 10_000.0)
         exit_slip_usd = pos.notional_usd * ((short_slip_bps + long_slip_bps) / 10_000.0)

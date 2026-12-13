@@ -56,7 +56,9 @@ def test_scanner_scores_valid_meta_pair_and_blocks_txflow():
     meta_bq = by_id["META|bulk>qfex"]
     assert meta_bq.tradable is True
     assert abs(meta_bq.gross_apr - 0.40) < 1e-6
-    assert meta_bq.payback_days < 2.0
+    # BULK TradFi (1.5 bps) + QFEX single-stock (10.0 bps) => 23.0 bps round-trip fees
+    assert abs(meta_bq.fee_rt_bps - 23.0) < 1e-6
+    assert 2.0 < meta_bq.payback_days < 2.5
     assert meta_bq.bottleneck_top5_usd >= 49_000.0
 
     # txflow must NOT be tradable even with huge apparent APR

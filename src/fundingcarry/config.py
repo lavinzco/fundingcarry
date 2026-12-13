@@ -1,4 +1,4 @@
-"""Configuration loader for fees_and_limits.yaml."""
+"""Configuration loader for fees_and_limits.yaml with market-category fee resolution."""
 
 from __future__ import annotations
 
@@ -7,6 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+
+@dataclass(frozen=True)
+class FeeTier:
+    maker_fee_bps: float
+    taker_fee_bps: float
 
 
 @dataclass(frozen=True)
@@ -70,6 +76,8 @@ class ExchangeConfig:
     funding_unit_divisor: float = 1.0
     maker_fee_bps: float = 1.5
     taker_fee_bps: float = 4.5
+    referral_discount_pct: float = 0.0
+    fee_tiers: dict[str, FeeTier] = field(default_factory=dict)
     max_leverage: float = 10.0
     min_order_usd: float = 25.0
     base_url: str = ""
@@ -80,6 +88,20 @@ class ExchangeConfig:
     hip3_dex: str = ""
     notes: str = ""
 
+    def fee_bps_for_category(self, category: str, is_maker: bool = False) -> float:
+        """Resolve maker/taker fee (bps) for a given market category, applying referral discount."""
+        tier = self.fee_tiers.get(category)
+        if tier is not None:
+            base = tier.maker_fee_bps if is_maker else tier.taker_fee_bps
+        else:
+            base = self.maker_fee_bps if is_maker else self.taker_fee_bps
+
+        # Referral discounts apply only to positive fees (and never to Ondo private_market)
+        if base > 0 and self.referral_discount_pct > 0:
+            if not (self.name == "ondo" and category == "private_market"):
+                base = base * (1.0 - self.referral_discount_pct)
+        return base
+
 
 @dataclass(frozen=True)
 class AppConfig:
@@ -89,6 +111,19 @@ class AppConfig:
     risk: RiskConfig = field(default_factory=RiskConfig)
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     exchanges: dict[str, ExchangeConfig] = field(default_factory=dict)
+    symbol_category_map: dict[str, str] = field(default_factory=dict)
+
+    def get_symbol_category(self, symbol: str) -> str:
+        """Return canonical market category (equity/index/commodity/private_market/pre_listing/crypto)."""
+        return self.symbol_category_map.get(symbol.upper(), "crypto")
+
+    def get_fee_bps(self, exchange: str, symbol: str, is_maker: bool = False) -> float:
+        """Return effective maker or taker fee (bps) for (exchange, symbol)."""
+        ex = self.exchanges.get(exchange)
+        if ex is None:
+            return 2.0 if is_maker else 5.0
+        category = self.get_symbol_category(symbol)
+        return ex.fee_bps_for_category(category, is_maker=is_maker)
 
 
 def _filter_fields(cls: type, data: dict[str, Any]) -> dict[str, Any]:
@@ -101,11 +136,27 @@ def load_config(path: str | Path = "config/fees_and_limits.yaml") -> AppConfig:
     with cfg_path.open("r", encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
 
+    symbol_category_map: dict[str, str] = {}
+    for category, syms in (raw.get("symbol_categories") or {}).items():
+        if isinstance(syms, list):
+            for sym in syms:
+                symbol_category_map[str(sym).upper()] = str(category)
+
     exchanges: dict[str, ExchangeConfig] = {}
     for name, ex_raw in (raw.get("exchanges") or {}).items():
         ex_dict = dict(ex_raw or {})
         ex_dict["name"] = name
-        exchanges[name] = ExchangeConfig(**_filter_fields(ExchangeConfig, ex_dict))
+        raw_tiers = ex_dict.pop("fee_tiers", None) or {}
+        parsed_tiers: dict[str, FeeTier] = {}
+        for cat, t_val in raw_tiers.items():
+            if isinstance(t_val, dict):
+                parsed_tiers[str(cat)] = FeeTier(
+                    maker_fee_bps=float(t_val.get("maker_fee_bps", ex_dict.get("maker_fee_bps", 1.5))),
+                    taker_fee_bps=float(t_val.get("taker_fee_bps", ex_dict.get("taker_fee_bps", 4.5))),
+                )
+        filtered = _filter_fields(ExchangeConfig, ex_dict)
+        filtered["fee_tiers"] = parsed_tiers
+        exchanges[name] = ExchangeConfig(**filtered)
 
     return AppConfig(
         portfolio=PortfolioConfig(**_filter_fields(PortfolioConfig, raw.get("portfolio", {}))),
@@ -114,4 +165,5 @@ def load_config(path: str | Path = "config/fees_and_limits.yaml") -> AppConfig:
         risk=RiskConfig(**_filter_fields(RiskConfig, raw.get("risk", {}))),
         runtime=RuntimeConfig(**_filter_fields(RuntimeConfig, raw.get("runtime", {}))),
         exchanges=exchanges,
+        symbol_category_map=symbol_category_map,
     )

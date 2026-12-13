@@ -58,8 +58,8 @@ class OpportunityScanner:
 
                     short_cfg = self.cfg.exchanges.get(short_s.exchange)
                     long_cfg = self.cfg.exchanges.get(long_s.exchange)
-                    short_taker = short_cfg.taker_fee_bps if short_cfg else 5.0
-                    long_taker = long_cfg.taker_fee_bps if long_cfg else 5.0
+                    short_taker = self.cfg.get_fee_bps(short_s.exchange, symbol, is_maker=False)
+                    long_taker = self.cfg.get_fee_bps(long_s.exchange, symbol, is_maker=False)
 
                     # Entry: sell short venue bids, buy long venue asks
                     entry_slip = (
